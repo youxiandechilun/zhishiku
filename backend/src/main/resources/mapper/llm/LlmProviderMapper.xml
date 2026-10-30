@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.llm.mapper.LlmProviderMapper">
+
+    <sql id="where">
+        <where>
+            <if test="name != null and name != ''">AND p.name LIKE CONCAT('%', #{name}, '%')</if>
+            <if test="protocol != null and protocol != ''">AND p.protocol = #{protocol}</if>
+            <if test="beginDate != null">AND p.create_time &gt;= #{beginDate}</if>
+            <if test="endDate != null">AND p.create_time &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        </where>
+    </sql>
+
+    <select id="selectPage" resultType="com.zhishiku.module.llm.vo.ProviderVO">
+        SELECT p.*,
+               (SELECT COUNT(1) FROM llm_model m WHERE m.provider_id = p.id) AS model_count,
+               (SELECT IF(m.display_name = '', m.model_id, m.display_name) FROM llm_model m
+                WHERE m.provider_id = p.id AND m.active = 1 LIMIT 1) AS active_model_name,
+               (SELECT IF(m.display_name = '', m.model_id, m.display_name) FROM llm_model m
+                WHERE m.provider_id = p.id AND m.audio_active = 1 LIMIT 1) AS active_audio_model_name
+        FROM llm_provider p
+        <include refid="where"/>
+        ORDER BY p.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1) FROM llm_provider p <include refid="where"/>
+    </select>
+
+    <select id="selectById" resultType="LlmProvider">
+        SELECT * FROM llm_provider WHERE id = #{id}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO llm_provider (name, protocol, base_url, api_key, remark, model_filter)
+        VALUES (#{name}, #{protocol}, #{baseUrl}, #{apiKey}, #{remark}, #{modelFilter})
+    </insert>
+
+    <update id="update">
+        UPDATE llm_provider
+        SET name = #{name}, protocol = #{protocol}, base_url = #{baseUrl}, remark = #{remark}
+        <if test="apiKey != null and apiKey != ''">, api_key = #{apiKey}</if>
+        <if test="modelFilter != null">, model_filter = #{modelFilter}</if>
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteByIds">
+        DELETE FROM llm_provider WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+</mapper>

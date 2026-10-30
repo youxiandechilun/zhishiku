@@ -1,0 +1,44 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  config:
+    import: optional:file:./application-local.yml
+  application:
+    name: zhishiku
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/zhishiku?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowMultiQueries=true}
+    username: ${SPRING_DATASOURCE_USERNAME:root}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: always
+  servlet:
+    multipart:
+      max-file-size: 50MB
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-aliases-package: com.zhishiku.module.*.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    default-statement-timeout: 30
+
+app:
+  # 数据目录：封面、头像、视频、抽帧、抖音登录态都放这里（相对后端工作目录）
+  data-dir: ../data
+  douyin:
+    # 使用系统自带的 Edge 浏览器，省去下载 Chromium；也可改为 chrome
+    browser-channel: msedge
+    headless: true
+  task:
+    fetch-concurrency: 1
+    distill-concurrency: 2
+
+logging:
+  level:
+    com.zhishiku: info

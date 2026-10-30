@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.track.mapper.TrackMapper">
+
+    <sql id="voColumns">
+        t.*,
+        (SELECT COUNT(1) FROM creator c WHERE c.track_id = t.id) AS creator_count,
+        (SELECT COUNT(1) FROM skill s LEFT JOIN creator c ON c.id = s.creator_id WHERE COALESCE(s.track_id, c.track_id) = t.id) AS skill_count
+    </sql>
+
+    <sql id="where">
+        <where>
+            <if test="name != null and name != ''">AND t.name LIKE CONCAT('%', #{name}, '%')</if>
+            <if test="beginDate != null">AND t.create_time &gt;= #{beginDate}</if>
+            <if test="endDate != null">AND t.create_time &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        </where>
+    </sql>
+
+    <select id="selectPage" resultType="com.zhishiku.module.track.vo.TrackVO">
+        SELECT <include refid="voColumns"/> FROM track t
+        <include refid="where"/>
+        ORDER BY t.sort, t.id
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1) FROM track t <include refid="where"/>
+    </select>
+
+    <select id="selectAll" resultType="com.zhishiku.module.track.vo.TrackVO">
+        SELECT <include refid="voColumns"/> FROM track t ORDER BY t.sort, t.id
+    </select>
+
+    <select id="selectById" resultType="Track">
+        SELECT * FROM track WHERE id = #{id}
+    </select>
+
+    <select id="countByName" resultType="int">
+        SELECT COUNT(1) FROM track WHERE name = #{name}
+        <if test="excludeId != null">AND id != #{excludeId}</if>
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO track (name, description, color, sort)
+        VALUES (#{name}, #{description}, #{color}, #{sort})
+    </insert>
+
+    <update id="update">
+        UPDATE track
+        SET name = #{name}, description = #{description}, color = #{color}, sort = #{sort}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteByIds">
+        DELETE FROM track WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+</mapper>

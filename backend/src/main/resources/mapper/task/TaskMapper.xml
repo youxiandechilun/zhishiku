@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.task.mapper.TaskMapper">
+
+    <!-- 列表不带日志正文 -->
+    <sql id="listColumns">
+        t.id, t.type, t.title, t.status, t.progress, t.stage, t.creator_id, t.video_id, t.error,
+        t.input_tokens, t.output_tokens, t.create_time, t.start_time, t.finish_time,
+        c.nickname AS creator_nickname
+    </sql>
+
+    <sql id="where">
+        <where>
+            <if test="keyword != null and keyword != ''">AND t.title LIKE CONCAT('%', #{keyword}, '%')</if>
+            <if test="type != null and type != ''">AND t.type = #{type}</if>
+            <if test="status != null and status != ''">AND t.status = #{status}</if>
+            <if test="creatorId != null">AND t.creator_id = #{creatorId}</if>
+            <if test="beginDate != null">AND t.create_time &gt;= #{beginDate}</if>
+            <if test="endDate != null">AND t.create_time &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        </where>
+    </sql>
+
+    <select id="selectPage" resultType="com.zhishiku.module.task.vo.TaskVO">
+        SELECT <include refid="listColumns"/>
+        FROM task t LEFT JOIN creator c ON c.id = t.creator_id
+        <include refid="where"/>
+        ORDER BY FIELD(t.status, 'running', 'pending') DESC, t.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1) FROM task t <include refid="where"/>
+    </select>
+
+    <select id="selectVOById" resultType="com.zhishiku.module.task.vo.TaskVO">
+        SELECT t.*, c.nickname AS creator_nickname
+        FROM task t LEFT JOIN creator c ON c.id = t.creator_id
+        WHERE t.id = #{id}
+    </select>
+
+    <select id="selectById" resultType="Task">
+        SELECT * FROM task WHERE id = #{id}
+    </select>
+    <select id="lockById" resultType="Task">
+        SELECT * FROM task WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectByIds" resultType="Task">
+        SELECT id, type, status, creator_id, video_id, payload FROM task WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <select id="selectPending" resultType="Task">
+        SELECT id, type, title, status, creator_id, video_id, payload, progress, stage
+        FROM task WHERE status = 'pending' AND available_time &lt;= NOW() ORDER BY id LIMIT #{limit}
+    </select>
+
+    <select id="countByStatus" resultType="map">
+        SELECT status, COUNT(1) AS cnt FROM task GROUP BY status
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO task (type, title, status, creator_id, video_id, payload, logs)
+        VALUES (#{type}, #{title}, 'pending', #{creatorId}, #{videoId}, #{payload}, '')
+    </insert>
+
+    <update id="markRunning">
+        UPDATE task SET status = 'running', start_time = COALESCE(start_time, NOW()), error = NULL
+        WHERE id = #{id} AND status = 'pending'
+    </update>
+
+    <update id="updatePayload">
+        UPDATE task SET payload = #{payload} WHERE id = #{id}
+    </update>
+    <update id="defer">
+        UPDATE task SET status = 'pending', available_time = DATE_ADD(NOW(), INTERVAL 3 SECOND)
+        WHERE id = #{id} AND status = 'running'
+    </update>
+    <select id="selectActiveForVideo" resultType="Task">
+        SELECT * FROM task WHERE type = 'analyze_video' AND video_id = #{videoId}
+          AND status IN ('pending','running') ORDER BY id LIMIT 1
+    </select>
+    <select id="selectActiveFetch" resultType="Task">
+        SELECT * FROM task WHERE type = 'fetch_creator' AND creator_id = #{creatorId}
+          AND status IN ('pending','running') ORDER BY id LIMIT 1
+    </select>
+
+    <update id="updateProgress">
+        UPDATE task
+        <set>
+            <if test="progress != null">progress = #{progress},</if>
+            <if test="stage != null">stage = #{stage},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <update id="appendLog">
+        UPDATE task SET logs = CONCAT(IFNULL(logs, ''), #{line}) WHERE id = #{id}
+    </update>
+
+    <update id="addTokens">
+        UPDATE task SET input_tokens = input_tokens + #{input}, output_tokens = output_tokens + #{output}
+        WHERE id = #{id}
+    </update>
+
+    <update id="finish">
+        UPDATE task
+        SET status = #{status}, error = #{error}, finish_time = NOW()
+            <if test="result != null">, result = #{result}</if>
+            <if test="status == 'success'">, progress = 100, stage = '已完成'</if>
+        WHERE id = #{id} AND status IN ('running', 'pending')
+    </update>
+
+    <update id="resetToPending">
+        UPDATE task
+        SET status = 'pending', progress = 0, stage = '', error = NULL, start_time = NULL, finish_time = NULL,
+            available_time = NOW(), logs = CONCAT(IFNULL(logs, ''), '\n—— 重新执行 ——\n')
+        WHERE status IN ('failed', 'canceled') AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="cancel">
+        UPDATE task SET status = 'canceled', finish_time = NOW(), stage = '已取消'
+        WHERE status IN ('pending', 'running') AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="requeueRunning">
+        UPDATE task SET status = 'pending', stage = '服务重启，重新排队', available_time = NOW()
+        WHERE status = 'running'
+    </update>
+
+    <delete id="deleteByIds">
+        DELETE FROM task WHERE status NOT IN ('pending', 'running') AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="deleteByCreatorIds">
+        DELETE FROM task WHERE creator_id IN
+        <foreach collection="creatorIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+</mapper>

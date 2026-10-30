@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.creator.mapper.CreatorMapper">
+
+    <sql id="voColumns">
+        c.*, t.name AS track_name, t.color AS track_color,
+        (SELECT COUNT(1) FROM video v WHERE v.creator_id = c.id) AS video_count,
+        (SELECT COUNT(1) FROM video v WHERE v.creator_id = c.id AND v.analysis_status = 'done') AS analyzed_count,
+        (SELECT COUNT(1) FROM skill s WHERE s.creator_id = c.id) AS skill_count
+    </sql>
+
+    <sql id="where">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (c.nickname LIKE CONCAT('%', #{keyword}, '%') OR c.unique_id LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="trackId != null">
+                <choose>
+                    <when test="trackId == -1">AND c.track_id IS NULL</when>
+                    <otherwise>AND c.track_id = #{trackId}</otherwise>
+                </choose>
+            </if>
+            <if test="fetchStatus != null and fetchStatus != ''">AND c.fetch_status = #{fetchStatus}</if>
+            <if test="beginDate != null">AND c.create_time &gt;= #{beginDate}</if>
+            <if test="endDate != null">AND c.create_time &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        </where>
+    </sql>
+
+    <select id="selectVaultCreators" resultType="com.zhishiku.module.creator.vo.CreatorVO">
+        SELECT <include refid="voColumns"/>
+        FROM creator c LEFT JOIN track t ON t.id = c.track_id ORDER BY c.id
+    </select>
+
+    <select id="selectPage" resultType="com.zhishiku.module.creator.vo.CreatorVO">
+        SELECT <include refid="voColumns"/>
+        FROM creator c LEFT JOIN track t ON t.id = c.track_id
+        <include refid="where"/>
+        ORDER BY c.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1) FROM creator c <include refid="where"/>
+    </select>
+
+    <select id="selectVOById" resultType="com.zhishiku.module.creator.vo.CreatorVO">
+        SELECT <include refid="voColumns"/>
+        FROM creator c LEFT JOIN track t ON t.id = c.track_id
+        WHERE c.id = #{id}
+    </select>
+
+    <select id="selectById" resultType="Creator">
+        SELECT * FROM creator WHERE id = #{id}
+    </select>
+
+    <select id="selectBySecUserId" resultType="Creator">
+        SELECT * FROM creator WHERE sec_user_id = #{secUserId}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO creator (sec_user_id, homepage_url, track_id, nickname, remark, fetch_status)
+        VALUES (#{secUserId}, #{homepageUrl}, #{trackId}, #{nickname}, #{remark}, #{fetchStatus})
+    </insert>
+
+    <update id="updateProfile">
+        UPDATE creator
+        SET nickname = #{nickname}, unique_id = #{uniqueId}, avatar = #{avatar}, signature = #{signature},
+            follower_count = #{followerCount}, total_favorited = #{totalFavorited}, aweme_count = #{awemeCount},
+            ip_location = #{ipLocation}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateFetchStatus">
+        UPDATE creator SET fetch_status = #{status}
+        <if test="status == 'done'">, last_fetch_time = NOW()</if>
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateEdit">
+        UPDATE creator SET track_id = #{trackId}, remark = #{remark} WHERE id = #{id}
+    </update>
+
+    <update id="clearTrack">
+        UPDATE creator SET track_id = NULL WHERE track_id IN
+        <foreach collection="trackIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="resetStaleFetchStatus">
+        UPDATE creator c SET c.fetch_status = IF(c.last_fetch_time IS NULL, 'failed', 'done')
+        WHERE c.fetch_status IN ('pending', 'fetching')
+          AND NOT EXISTS (SELECT 1 FROM task t WHERE t.creator_id = c.id AND t.type = 'fetch_creator'
+                          AND t.status IN ('pending', 'running'))
+    </update>
+
+    <delete id="deleteByIds">
+        DELETE FROM creator WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+</mapper>

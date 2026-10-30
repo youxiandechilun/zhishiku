@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.dashboard.mapper.DashboardMapper">
+    <!-- Aggregate each table independently: joins between creators, works and Skills must not multiply totals. -->
+    <select id="selectSummary" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$Summary">
+        SELECT c.creators, c.today_creators, v.videos, v.today_videos,
+               a.reports, a.today_reports, s.skills, s.today_skills,
+               w.creations, w.today_creations,
+               (SELECT COUNT(*) FROM track) AS tracks,
+               (SELECT COUNT(*) FROM douyin_account WHERE enabled = 1 AND status = 'valid') AS available_accounts,
+               (SELECT CONCAT(p.name, ' / ', COALESCE(NULLIF(m.display_name, ''), m.model_id))
+                FROM llm_model m JOIN llm_provider p ON p.id = m.provider_id
+                WHERE m.active = 1 ORDER BY m.id DESC LIMIT 1) AS active_model
+        FROM (SELECT COUNT(*) AS creators, COALESCE(SUM(create_time &gt;= #{today} AND create_time &lt; DATE_ADD(#{today}, INTERVAL 1 DAY)), 0) AS today_creators FROM creator) c
+        CROSS JOIN (SELECT COUNT(*) AS videos, COALESCE(SUM(create_time &gt;= #{today} AND create_time &lt; DATE_ADD(#{today}, INTERVAL 1 DAY)), 0) AS today_videos FROM video) v
+        CROSS JOIN (SELECT COUNT(*) AS reports, COALESCE(SUM(a.create_time &gt;= #{today} AND a.create_time &lt; DATE_ADD(#{today}, INTERVAL 1 DAY)), 0) AS today_reports FROM video_analysis a JOIN video v ON v.id = a.video_id) a
+        CROSS JOIN (SELECT COUNT(*) AS skills, COALESCE(SUM(create_time &gt;= #{today} AND create_time &lt; DATE_ADD(#{today}, INTERVAL 1 DAY)), 0) AS today_skills FROM skill) s
+        CROSS JOIN (SELECT COUNT(*) AS creations, COALESCE(SUM(create_time &gt;= #{today} AND create_time &lt; DATE_ADD(#{today}, INTERVAL 1 DAY)), 0) AS today_creations FROM creation) w
+    </select>
+
+    <select id="selectTrend" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$TrendRow">
+        SELECT stat_date, SUM(reports) AS reports, SUM(skills) AS skills, SUM(creations) AS creations
+        FROM (
+            SELECT DATE(a.create_time) AS stat_date, COUNT(*) AS reports, 0 AS skills, 0 AS creations
+            FROM video_analysis a JOIN video v ON v.id = a.video_id
+            WHERE a.create_time &gt;= #{startDate} AND a.create_time &lt; #{endDate}
+            GROUP BY DATE(a.create_time)
+            UNION ALL
+            SELECT DATE(create_time) AS stat_date, 0 AS reports, COUNT(*) AS skills, 0 AS creations
+            FROM skill WHERE create_time &gt;= #{startDate} AND create_time &lt; #{endDate}
+            GROUP BY DATE(create_time)
+            UNION ALL
+            SELECT DATE(create_time) AS stat_date, 0 AS reports, 0 AS skills, COUNT(*) AS creations
+            FROM creation WHERE create_time &gt;= #{startDate} AND create_time &lt; #{endDate}
+            GROUP BY DATE(create_time)
+        ) daily GROUP BY stat_date ORDER BY stat_date
+    </select>
+
+    <select id="selectTaskStatuses" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$Count">
+        SELECT status AS `key`, COUNT(*) AS count FROM task GROUP BY status
+    </select>
+    <select id="selectAnalysisStatuses" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$Count">
+        SELECT analysis_status AS `key`, COUNT(*) AS count FROM video GROUP BY analysis_status
+    </select>
+    <select id="selectSkillScopes" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$Count">
+        SELECT scope AS `key`, COUNT(*) AS count FROM skill GROUP BY scope
+    </select>
+
+    <select id="selectTracks" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$TrackStat">
+        SELECT t.id, t.name, COALESCE(c.total, 0) AS creators,
+               COALESCE(v.total, 0) AS videos, COALESCE(s.total, 0) AS skills
+        FROM track t
+        LEFT JOIN (SELECT track_id, COUNT(*) AS total FROM creator GROUP BY track_id) c ON c.track_id = t.id
+        LEFT JOIN (SELECT c.track_id, COUNT(*) AS total FROM video v JOIN creator c ON c.id = v.creator_id GROUP BY c.track_id) v ON v.track_id = t.id
+        LEFT JOIN (SELECT COALESCE(s.track_id, c.track_id) AS track_id, COUNT(*) AS total
+                   FROM skill s LEFT JOIN creator c ON c.id = s.creator_id GROUP BY COALESCE(s.track_id, c.track_id)) s ON s.track_id = t.id
+        ORDER BY videos DESC, skills DESC, creators DESC, t.sort, t.id LIMIT 6
+    </select>
+
+    <select id="selectRecentSkills" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$RecentSkill">
+        SELECT s.id, s.name, s.scope, s.update_time, c.nickname AS creator_nickname, t.name AS track_name
+        FROM skill s LEFT JOIN creator c ON c.id = s.creator_id LEFT JOIN track t ON t.id = COALESCE(s.track_id, c.track_id)
+        ORDER BY s.update_time DESC, s.id DESC LIMIT 4
+    </select>
+    <select id="selectRecentTasks" resultType="com.zhishiku.module.dashboard.vo.DashboardOverview$RecentTask">
+        SELECT id, type, title, status, progress, create_time FROM task ORDER BY id DESC LIMIT 4
+    </select>
+</mapper>

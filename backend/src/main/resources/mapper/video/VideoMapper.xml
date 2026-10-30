@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.video.mapper.VideoMapper">
+
+    <sql id="voColumns">
+        v.*, c.nickname AS creator_nickname, a.summary, a.topic, a.hook_score
+    </sql>
+
+    <sql id="voFrom">
+        FROM video v
+        JOIN creator c ON c.id = v.creator_id
+        LEFT JOIN video_analysis a ON a.video_id = v.id
+    </sql>
+
+    <sql id="where">
+        <where>
+            <if test="creatorId != null">AND v.creator_id = #{creatorId}</if>
+            <if test="trackId != null">AND v.creator_id IN (SELECT id FROM creator WHERE track_id = #{trackId})</if>
+            <if test="keyword != null and keyword != ''">
+                AND (v.title LIKE CONCAT('%', #{keyword}, '%') OR a.topic LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="analysisStatus != null and analysisStatus != ''">AND v.analysis_status = #{analysisStatus}</if>
+            <if test="beginDate != null">AND v.publish_time &gt;= #{beginDate}</if>
+            <if test="endDate != null">AND v.publish_time &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        </where>
+    </sql>
+
+    <select id="selectPage" resultType="com.zhishiku.module.video.vo.VideoVO">
+        SELECT <include refid="voColumns"/> <include refid="voFrom"/>
+        <include refid="where"/>
+        <choose>
+            <when test="orderBy == 'digg'">ORDER BY v.digg_count DESC, v.id DESC</when>
+            <otherwise>ORDER BY v.publish_time DESC, v.id DESC</otherwise>
+        </choose>
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1) FROM video v LEFT JOIN video_analysis a ON a.video_id = v.id
+        <include refid="where"/>
+    </select>
+
+    <select id="selectVOById" resultType="com.zhishiku.module.video.vo.VideoVO">
+        SELECT <include refid="voColumns"/> <include refid="voFrom"/> WHERE v.id = #{id}
+    </select>
+
+    <select id="selectById" resultType="Video">
+        SELECT * FROM video WHERE id = #{id}
+    </select>
+    <select id="lockById" resultType="Video">
+        SELECT * FROM video WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectByIds" resultType="Video">
+        SELECT * FROM video WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY publish_time
+    </select>
+
+    <select id="selectByAwemeId" resultType="Video">
+        SELECT * FROM video WHERE aweme_id = #{awemeId}
+    </select>
+
+    <select id="selectRecentByCreator" resultType="Video">
+        SELECT * FROM video WHERE creator_id = #{creatorId}
+        <if test="analyzedOnly">AND analysis_status = 'done'</if>
+        ORDER BY publish_time DESC, id DESC LIMIT #{count}
+    </select>
+
+    <select id="selectIdsByCreator" resultType="long">
+        SELECT id FROM video WHERE creator_id = #{creatorId}
+        <if test="statuses != null and statuses.size() > 0">
+            AND analysis_status IN
+            <foreach collection="statuses" item="s" open="(" separator="," close=")">#{s}</foreach>
+        </if>
+        ORDER BY publish_time DESC
+    </select>
+
+    <select id="selectAwemeIdsByCreatorIds" resultType="string">
+        SELECT aweme_id FROM video WHERE creator_id IN
+        <foreach collection="creatorIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <insert id="upsert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO video (aweme_id, creator_id, title, cover, duration, image_post, digg_count, comment_count,
+                           collect_count, share_count, publish_time, media_urls, music_info)
+        VALUES (#{awemeId}, #{creatorId}, #{title}, #{cover}, #{duration}, #{imagePost}, #{diggCount}, #{commentCount},
+                #{collectCount}, #{shareCount}, #{publishTime}, #{mediaUrls}, #{musicInfo})
+        ON DUPLICATE KEY UPDATE
+            id = LAST_INSERT_ID(id),
+            title = VALUES(title), cover = VALUES(cover), duration = VALUES(duration),
+            digg_count = VALUES(digg_count), comment_count = VALUES(comment_count),
+            collect_count = VALUES(collect_count), share_count = VALUES(share_count),
+            media_urls = VALUES(media_urls), music_info = VALUES(music_info),
+            image_post = VALUES(image_post), publish_time = VALUES(publish_time)
+    </insert>
+
+    <update id="updateLocalPath">
+        UPDATE video SET local_path = #{localPath}
+        <if test="duration != null and duration > 0">, duration = #{duration}</if>
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateMediaUrls">
+        UPDATE video SET media_urls = #{mediaUrls} WHERE id = #{id}
+    </update>
+
+    <update id="updateAnalysisStatus">
+        UPDATE video SET analysis_status = #{status} WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="resetStaleAnalysisStatus">
+        UPDATE video v
+        SET v.analysis_status = IF(EXISTS(SELECT 1 FROM video_analysis a WHERE a.video_id = v.id), 'done', 'none')
+        WHERE v.analysis_status IN ('queued', 'running')
+          AND NOT EXISTS(SELECT 1 FROM task t WHERE t.video_id = v.id AND t.type = 'analyze_video'
+                                               AND t.status IN ('pending', 'running'))
+    </update>
+
+    <delete id="deleteByIds">
+        DELETE FROM video WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="deleteByCreatorIds">
+        DELETE FROM video WHERE creator_id IN
+        <foreach collection="creatorIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+</mapper>

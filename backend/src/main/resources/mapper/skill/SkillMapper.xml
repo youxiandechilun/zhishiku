@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhishiku.module.skill.mapper.SkillMapper">
+
+    <sql id="voColumns">
+        s.id, s.creator_id, s.scope, s.directions, s.source_task_id, s.name, s.description, s.tags, s.model_name, s.create_time, s.update_time,
+        c.nickname AS creator_nickname, c.avatar AS creator_avatar,
+        t.id AS track_id, t.name AS track_name, t.color AS track_color,
+        (SELECT COUNT(1) FROM skill_video sv WHERE sv.skill_id = s.id) AS video_count,
+        (SELECT COUNT(1) FROM skill_source ss WHERE ss.skill_id = s.id) AS source_skill_count
+    </sql>
+
+    <sql id="voFrom">
+        FROM skill s
+        LEFT JOIN creator c ON c.id = s.creator_id
+        LEFT JOIN track t ON t.id = COALESCE(s.track_id, c.track_id)
+    </sql>
+
+    <sql id="where">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (s.name LIKE CONCAT('%', #{keyword}, '%') OR s.description LIKE CONCAT('%', #{keyword}, '%')
+                     OR s.tags LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="trackId != null">
+                <choose>
+                    <when test="trackId == -1">AND t.id IS NULL</when>
+                    <otherwise>AND t.id = #{trackId}</otherwise>
+                </choose>
+            </if>
+            <if test="creatorId != null">AND s.creator_id = #{creatorId}</if>
+            <if test="scope != null and scope != ''">AND s.scope = #{scope}</if>
+            <if test="beginDate != null">AND s.create_time &gt;= #{beginDate}</if>
+            <if test="endDate != null">AND s.create_time &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        </where>
+    </sql>
+
+    <select id="selectVaultSkills" resultType="com.zhishiku.module.skill.vo.SkillVO">
+        SELECT <include refid="voColumns"/>, s.content <include refid="voFrom"/> ORDER BY s.id
+    </select>
+
+    <select id="selectVaultSources" resultType="com.zhishiku.module.knowledge.vo.KnowledgeSource">
+        SELECT skill_id, source_skill_id, NULL AS video_id, source_name FROM skill_source
+        UNION ALL
+        SELECT skill_id, NULL AS source_skill_id, video_id, NULL AS source_name FROM skill_video
+    </select>
+
+    <select id="selectPage" resultType="com.zhishiku.module.skill.vo.SkillVO">
+        SELECT <include refid="voColumns"/> <include refid="voFrom"/>
+        <include refid="where"/>
+        ORDER BY s.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1) <include refid="voFrom"/> <include refid="where"/>
+    </select>
+
+    <select id="selectVOById" resultType="com.zhishiku.module.skill.vo.SkillVO">
+        SELECT <include refid="voColumns"/>, s.content, s.source_snapshot <include refid="voFrom"/> WHERE s.id = #{id}
+    </select>
+
+    <select id="selectById" resultType="Skill">
+        SELECT * FROM skill WHERE id = #{id}
+    </select>
+
+    <select id="selectBySourceTaskId" resultType="Skill">
+        SELECT * FROM skill WHERE source_task_id = #{taskId}
+    </select>
+
+    <select id="selectIdsByTrack" resultType="long">
+        SELECT s.id <include refid="voFrom"/> WHERE t.id = #{trackId} ORDER BY s.id
+    </select>
+
+    <select id="selectSourceSkills" resultType="com.zhishiku.module.skill.vo.SkillSourceVO">
+        SELECT ss.source_skill_id AS id, ss.source_name AS name, ss.source_scope AS scope,
+               ss.source_creator AS creator_nickname, ss.source_track AS track_name, (s.id IS NOT NULL) AS available
+        FROM skill_source ss LEFT JOIN skill s ON s.id = ss.source_skill_id
+        WHERE ss.skill_id = #{skillId} ORDER BY ss.source_skill_id
+    </select>
+
+    <insert id="insertSkillSource">
+        INSERT INTO skill_source (skill_id, source_skill_id, source_name, source_scope, source_creator, source_track)
+        VALUES (#{skillId}, #{source.id}, #{source.name}, #{source.scope}, #{source.creatorNickname}, #{source.trackName})
+        ON DUPLICATE KEY UPDATE skill_id = skill_source.skill_id
+    </insert>
+
+    <delete id="deleteSourcesBySkillIds">
+        DELETE FROM skill_source WHERE skill_id IN
+        <foreach collection="skillIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <update id="clearTrack">
+        UPDATE skill SET track_id = NULL WHERE track_id IN
+        <foreach collection="trackIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <!-- 叶子节点：type=creator，在 Service 里按 track_id 组装成树 -->
+    <select id="selectCreatorNodes" resultType="com.zhishiku.module.skill.vo.SkillTreeNode">
+        SELECT 'creator' AS type, c.id, c.nickname AS label, c.avatar, c.track_id,
+               (SELECT COUNT(1) FROM skill s WHERE s.creator_id = c.id) AS skill_count
+        FROM creator c
+        ORDER BY c.id
+    </select>
+    <select id="selectUnownedNodes" resultType="com.zhishiku.module.skill.vo.SkillTreeNode">
+        SELECT 'skill' AS type, s.id, s.name AS label, s.track_id, s.scope, 1 AS skill_count
+        FROM skill s WHERE s.creator_id IS NULL ORDER BY s.id DESC
+    </select>
+
+    <select id="selectByVideoId" resultType="Skill">
+        SELECT s.id, s.name, s.creator_id FROM skill s JOIN skill_video sv ON sv.skill_id = s.id
+        WHERE sv.video_id = #{videoId}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO skill (creator_id, track_id, scope, directions, source_snapshot, source_task_id, name, description, tags, content, model_name)
+        VALUES (#{creatorId}, #{trackId}, #{scope}, #{directions}, #{sourceSnapshot}, #{sourceTaskId}, #{name}, #{description}, #{tags}, #{content}, #{modelName})
+    </insert>
+
+    <update id="update">
+        UPDATE skill SET name = #{name}, description = #{description}, tags = #{tags}, content = #{content}
+        WHERE id = #{id}
+    </update>
+
+    <insert id="insertSkillVideos">
+        INSERT IGNORE INTO skill_video (skill_id, video_id) VALUES
+        <foreach collection="videoIds" item="vid" separator=",">(#{skillId}, #{vid})</foreach>
+    </insert>
+
+    <select id="selectVideosBySkillId" resultType="Video">
+        SELECT v.id, v.aweme_id, v.creator_id, v.title, v.cover, v.duration, v.image_post, v.digg_count, v.publish_time,
+               v.local_path, v.analysis_status
+        FROM video v JOIN skill_video sv ON sv.video_id = v.id
+        WHERE sv.skill_id = #{skillId}
+        ORDER BY v.publish_time
+    </select>
+
+    <delete id="deleteByIds">
+        DELETE FROM skill WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="deleteSkillVideosBySkillIds">
+        DELETE FROM skill_video WHERE skill_id IN
+        <foreach collection="skillIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="deleteSkillVideosByVideoIds">
+        DELETE FROM skill_video WHERE video_id IN
+        <foreach collection="videoIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <select id="selectIdsByCreatorIds" resultType="long">
+        SELECT id FROM skill WHERE creator_id IN
+        <foreach collection="creatorIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+</mapper>
