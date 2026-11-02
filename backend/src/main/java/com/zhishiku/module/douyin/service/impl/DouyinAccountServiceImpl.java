@@ -11,6 +11,8 @@ import com.zhishiku.module.douyin.entity.DouyinAccount;
 import com.zhishiku.module.douyin.mapper.DouyinAccountMapper;
 import com.zhishiku.module.douyin.service.DouyinAccountService;
 import com.zhishiku.module.douyin.vo.LoginStatusVO;
+import com.zhishiku.module.douyin.vo.LoginFrameVO;
+import com.zhishiku.module.douyin.dto.LoginInputDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -83,17 +85,23 @@ public class DouyinAccountServiceImpl implements DouyinAccountService {
     }
 
     @Override
-    public LoginStatusVO startLogin(boolean showWindow) {
-        return loginManager.start(showWindow);
+    public LoginStatusVO startLogin(String owner) {
+        return loginManager.start(owner);
     }
 
     @Override
-    public LoginStatusVO loginStatus(String sessionId) {
-        return loginManager.status(sessionId);
+    public LoginStatusVO loginStatus(String owner, String sessionId) {
+        return loginManager.status(owner, sessionId);
     }
 
     @Override
-    public void cancelLogin(String sessionId) {
-        loginManager.cancel(sessionId);
+    public LoginFrameVO loginFrame(String owner, String sessionId) { return loginManager.frame(owner, sessionId); }
+
+    @Override
+    public void loginInput(String owner, String sessionId, LoginInputDTO input) { loginManager.input(owner, sessionId, input); }
+
+    @Override
+    public void cancelLogin(String owner, String sessionId) {
+        loginManager.cancel(owner, sessionId);
     }
 }

@@ -4,10 +4,14 @@ import com.zhishiku.common.dto.IdsDTO;
 import com.zhishiku.common.result.PageResult;
 import com.zhishiku.common.result.R;
 import com.zhishiku.module.douyin.dto.AccountQuery;
+import com.zhishiku.module.douyin.dto.LoginInputDTO;
 import com.zhishiku.module.douyin.entity.DouyinAccount;
 import com.zhishiku.module.douyin.service.DouyinAccountService;
 import com.zhishiku.module.douyin.vo.LoginStatusVO;
+import com.zhishiku.module.douyin.vo.LoginFrameVO;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -45,18 +49,40 @@ public class DouyinAccountController {
 
     /** 开始扫码登录 */
     @PostMapping("/login")
-    public R<LoginStatusVO> startLogin(@RequestParam(defaultValue = "false") boolean showWindow) {
-        return R.ok(accountService.startLogin(showWindow));
+    public R<LoginStatusVO> startLogin(HttpSession session, HttpServletResponse response) {
+        noStore(response);
+        return R.ok(accountService.startLogin(session.getId()));
     }
 
     @GetMapping("/login/{sessionId}")
-    public R<LoginStatusVO> loginStatus(@PathVariable String sessionId) {
-        return R.ok(accountService.loginStatus(sessionId));
+    public R<LoginStatusVO> loginStatus(@PathVariable String sessionId, HttpSession session, HttpServletResponse response) {
+        noStore(response);
+        return R.ok(accountService.loginStatus(session.getId(), sessionId));
+    }
+
+    @GetMapping("/login/{sessionId}/frame")
+    public R<LoginFrameVO> loginFrame(@PathVariable String sessionId, HttpSession session, HttpServletResponse response) {
+        noStore(response);
+        return R.ok(accountService.loginFrame(session.getId(), sessionId));
+    }
+
+    @PostMapping("/login/{sessionId}/input")
+    public R<Void> loginInput(@PathVariable String sessionId, HttpSession session,
+                              @Valid @RequestBody LoginInputDTO input, HttpServletResponse response) {
+        noStore(response);
+        accountService.loginInput(session.getId(), sessionId, input);
+        return R.ok();
     }
 
     @DeleteMapping("/login/{sessionId}")
-    public R<Void> cancelLogin(@PathVariable String sessionId) {
-        accountService.cancelLogin(sessionId);
+    public R<Void> cancelLogin(@PathVariable String sessionId, HttpSession session, HttpServletResponse response) {
+        noStore(response);
+        accountService.cancelLogin(session.getId(), sessionId);
         return R.ok();
+    }
+
+    private static void noStore(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store, private");
+        response.setHeader("Pragma", "no-cache");
     }
 }

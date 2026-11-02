@@ -81,42 +81,12 @@
       <Pagination v-model:page-num="query.pageNum" v-model:page-size="query.pageSize" :total="total" @change="load" />
     </div>
 
-    <!-- 扫码登录 -->
-    <el-dialog v-model="login.visible" title="扫码登录抖音" width="440px" align-center append-to-body :close-on-click-modal="false" @closed="closeLogin">
-      <div class="login-box">
-        <div class="qr">
-          <img v-if="login.qr" :src="login.qr" alt="登录二维码" />
-          <div v-else class="qr-placeholder">
-            <el-icon class="spin" :size="28"><Loading /></el-icon>
-            <span>正在获取二维码…</span>
-          </div>
-          <div v-if="['expired', 'failed', 'need_verify'].includes(login.status)" class="qr-mask" @click="startLogin">
-            <el-icon :size="28"><RefreshRight /></el-icon>
-            <span>点击刷新二维码</span>
-          </div>
-          <div v-if="login.status === 'success'" class="qr-mask success">
-            <el-icon :size="36"><CircleCheckFilled /></el-icon>
-          </div>
-        </div>
-        <el-alert :type="alertType" :title="login.message" :closable="false" show-icon />
-        <el-checkbox v-model="login.showWindow" style="margin-top: 12px">显示浏览器窗口（推荐，便于手动完成拼图验证）</el-checkbox>
-        <div class="form-tip">
-          1. 抖音可能先弹出拼图验证，请在弹出的 Edge 窗口里手动拖动滑块完成；<br />
-          2. 二维码出现后，打开抖音 App → 首页左上角「≡」→ 扫一扫；<br />
-          3. 登录成功后窗口会自动关闭，登录信息只保存在本机。
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="login.visible = false">{{ login.status === 'success' ? '完成' : '关闭' }}</el-button>
-        <el-button v-if="login.status !== 'success'" type="primary" icon="RefreshRight" @click="startLogin">刷新二维码</el-button>
-        <el-button v-else type="primary" icon="Plus" @click="startLogin">继续添加</el-button>
-      </template>
-    </el-dialog>
+    <DouyinLoginDialog v-model="loginVisible" @success="load" />
   </div>
 </template>
 
 <script setup>
-import { computed, onUnmounted, reactive, ref, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { accountApi } from '@/api'
 import { mediaUrl } from '@/utils/request'
@@ -124,6 +94,7 @@ import { accountStatus, options } from '@/utils/dict'
 import { useTable } from '@/utils/useTable'
 import Pagination from '@/components/Pagination.vue'
 import DictTag from '@/components/DictTag.vue'
+import DouyinLoginDialog from '@/components/DouyinLoginDialog.vue'
 
 const { query, dateRange, rows, total, loading, selection, load, search, reset, onSelectionChange, confirmRemove } =
   useTable(accountApi.page, { name: '', status: '', enabled: undefined })
@@ -151,114 +122,11 @@ async function check(row) {
   }
 }
 
-// ---------- 扫码登录 ----------
-// 抖音会对自动化浏览器弹拼图验证，默认显示窗口让用户手动完成
-const login = reactive({ visible: false, sid: '', status: '', message: '', qr: '', showWindow: true })
-let poll
-const alertType = computed(
-  () =>
-    ({ success: 'success', scanned: 'success', failed: 'error', expired: 'warning', need_verify: 'warning', verifying: 'warning' })[
-      login.status
-    ] || 'info'
-)
+const loginVisible = ref(false)
 
 function openLogin() {
-  login.visible = true
-  startLogin()
-}
-
-async function startLogin() {
-  stopPoll()
-  if (login.sid) accountApi.cancelLogin(login.sid)
-  Object.assign(login, { sid: '', status: 'starting', message: '正在打开抖音登录页，约需 5-10 秒…', qr: '' })
-  const r = await accountApi.startLogin(login.showWindow)
-  apply(r)
-  poll = setInterval(async () => {
-    try {
-      apply(await accountApi.loginStatus(login.sid))
-    } catch {
-      stopPoll()
-    }
-  }, 2000)
-}
-
-function apply(r) {
-  login.sid = r.sessionId
-  login.status = r.status
-  login.message = r.message
-  if (r.qrImage) login.qr = r.qrImage
-  if (['success', 'expired', 'failed', 'canceled', 'need_verify'].includes(r.status)) {
-    stopPoll()
-    if (r.status === 'success') {
-      ElMessage.success(r.message)
-      load()
-    }
-  }
-}
-
-function stopPoll() {
-  clearInterval(poll)
-  poll = null
-}
-
-function closeLogin() {
-  stopPoll()
-  if (login.sid && login.status !== 'success') accountApi.cancelLogin(login.sid)
-  login.sid = ''
+  loginVisible.value = true
 }
 
 onMounted(load)
-onUnmounted(closeLogin)
 </script>
-
-<style scoped>
-.login-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.qr {
-  position: relative;
-  width: 220px;
-  height: 220px;
-  margin-bottom: 16px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.qr img {
-  max-width: 100%;
-  max-height: 100%;
-}
-.qr-placeholder,
-.qr-mask {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  color: var(--el-text-color-secondary);
-}
-.qr-mask {
-  position: absolute;
-  inset: 0;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.92);
-  cursor: pointer;
-  color: var(--el-color-primary);
-}
-.qr-mask.success {
-  color: var(--el-color-success);
-  cursor: default;
-}
-.spin {
-  animation: spin 1.2s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-</style>

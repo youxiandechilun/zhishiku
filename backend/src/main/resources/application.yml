@@ -1,5 +1,11 @@
 server:
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        name: ZHISHIKU_SESSION
+        http-only: true
+        same-site: lax
 
 spring:
   config:
@@ -32,9 +38,11 @@ app:
   # 数据目录：封面、头像、视频、抽帧、抖音登录态都放这里（相对后端工作目录）
   data-dir: ../data
   douyin:
-    # 使用系统自带的 Edge 浏览器，省去下载 Chromium；也可改为 chrome
-    browser-channel: msedge
+    # auto：Windows 使用系统 Edge；Linux 使用已安装的 Playwright Chromium。
+    browser-channel: ${APP_DOUYIN_BROWSER_CHANNEL:auto}
     headless: true
+    max-login-sessions: 3
+    login-timeout-seconds: 300
   task:
     fetch-concurrency: 1
     distill-concurrency: 2

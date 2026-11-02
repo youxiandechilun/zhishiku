@@ -10,6 +10,8 @@ DELETE /api/tasks
 DELETE /api/tracks
 DELETE /api/videos
 GET /api/accounts/login/{sessionId}
+GET /api/accounts/login/{sessionId}/frame
+POST /api/accounts/login/{sessionId}/input
 GET /api/accounts/page
 GET /api/creations/{id}
 GET /api/creations/page

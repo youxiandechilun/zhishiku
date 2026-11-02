@@ -2,7 +2,7 @@ package com.zhishiku.module.douyin.client;
 
 // 扫码登录流程参考 MediaCrawler media_platform/douyin/login.py
 // Copyright (c) 2025 relakkes@gmail.com — NON-COMMERCIAL LEARNING LICENSE 1.1
-// 说明：未移植其滑块验证码自动破解逻辑，遇到验证时由用户在浏览器窗口中手动完成。
+// 说明：验证操作由用户通过网页画面手动完成，不包含验证码识别或自动求解。
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.microsoft.playwright.Locator;
@@ -10,8 +10,11 @@ import com.microsoft.playwright.Page;
 import com.zhishiku.common.config.AppProperties;
 import com.zhishiku.common.exception.BizException;
 import com.zhishiku.module.douyin.entity.DouyinAccount;
+import com.zhishiku.module.douyin.dto.LoginInputDTO;
 import com.zhishiku.module.douyin.mapper.DouyinAccountMapper;
+import com.zhishiku.module.douyin.vo.LoginFrameVO;
 import com.zhishiku.module.douyin.vo.LoginStatusVO;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -32,9 +35,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 public class DouyinLoginManager {
 
-    private static final int MAX_SESSIONS = 3;
-    /** 包含手动拼图验证的时间 */
-    private static final long LOGIN_TIMEOUT_MS = 300_000;
     private static final long KEEP_FINISHED_MS = 10 * 60_000;
     private static final String QR_SELECTOR = "#animate_qrcode_container img";
     private static final String PANEL_SELECTOR = "#login-panel-new";
@@ -42,31 +42,55 @@ public class DouyinLoginManager {
     private final AppProperties props;
     private final DouyinAccountMapper accountMapper;
     private final DouyinHttp douyinHttp;
+    private final DouyinLoginBrowserFactory browserFactory;
     private final Map<String, LoginJob> jobs = new ConcurrentHashMap<>();
+    private int runningJobs;
 
-    /**
-     * @param showWindow true 时弹出真实浏览器窗口，便于手动完成安全验证
-     */
-    public LoginStatusVO start(boolean showWindow) {
-        long active = jobs.values().stream().filter(j -> !j.finished()).count();
-        BizException.isTrue(active < MAX_SESSIONS, "同时进行的扫码登录太多，请先完成或关闭其他二维码");
-        LoginJob job = new LoginJob(UUID.randomUUID().toString().replace("-", ""), showWindow);
+    public synchronized LoginStatusVO start(String owner) {
+        for (LoginJob active : jobs.values()) {
+            if (active.owner.equals(owner) && !active.finished() && !active.canceled) return active.toVO();
+            BizException.isTrue(!active.owner.equals(owner) || !active.canceled || active.ended,
+                    "上一登录会话正在关闭，请稍后重试");
+        }
+        BizException.isTrue(runningJobs < Math.max(1, Math.min(20, props.getDouyin().getMaxLoginSessions())),
+                "同时进行的扫码登录太多，请稍后再试");
+        LoginJob job = new LoginJob(UUID.randomUUID().toString().replace("-", ""), owner);
         jobs.put(job.id, job);
+        runningJobs++;
         Thread t = new Thread(job::run, "douyin-login-" + job.id.substring(0, 6));
         t.setDaemon(true);
         t.start();
         return job.toVO();
     }
 
-    public LoginStatusVO status(String id) {
-        return BizException.notNull(jobs.get(id), "登录会话不存在或已过期，请重新获取二维码").toVO();
+    private LoginJob owned(String owner, String id) {
+        LoginJob job = jobs.get(id);
+        BizException.isTrue(job != null && job.owner.equals(owner), "登录会话不存在或已过期，请重新获取二维码");
+        return job;
     }
 
-    public void cancel(String id) {
-        LoginJob job = jobs.get(id);
-        if (job != null) {
+    public LoginStatusVO status(String owner, String id) { return owned(owner, id).toVO(); }
+
+    public LoginFrameVO frame(String owner, String id) { return owned(owner, id).control.frame(); }
+
+    public void input(String owner, String id, LoginInputDTO input) {
+        LoginJob job = owned(owner, id);
+        BizException.isTrue(!job.finished() && !job.canceled, "登录会话已结束，请重新获取二维码");
+        job.control.submit(input);
+    }
+
+    public void cancel(String owner, String id) {
+        LoginJob job = owned(owner, id);
+        if (!job.finished()) {
             job.canceled = true;
+            job.set("canceled", "已关闭");
+            job.control.close();
         }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        jobs.values().forEach(job -> { job.canceled = true; job.control.close(); });
     }
 
     @Scheduled(fixedDelay = 60_000)
@@ -77,26 +101,30 @@ public class DouyinLoginManager {
 
     private class LoginJob {
         final String id;
-        final boolean showWindow;
+        final String owner;
         final long createdAt = System.currentTimeMillis();
+        final long expiresAt = createdAt + Math.max(1, Math.min(1800, props.getDouyin().getLoginTimeoutSeconds())) * 1000L;
+        final RemoteLoginControl control = new RemoteLoginControl();
         volatile String status = "starting";
         volatile String message = "正在打开抖音登录页…";
         volatile String qrImage;
         volatile String accountName;
         volatile boolean canceled;
-        boolean debugSaved;
+        volatile boolean browserReady;
+        volatile boolean ended;
 
-        LoginJob(String id, boolean showWindow) {
+        LoginJob(String id, String owner) {
             this.id = id;
-            this.showWindow = showWindow;
+            this.owner = owner;
         }
 
         boolean finished() {
-            return List.of("success", "expired", "failed", "canceled", "need_verify").contains(status);
+            return List.of("success", "expired", "failed", "canceled").contains(status);
         }
 
         LoginStatusVO toVO() {
-            return new LoginStatusVO(id, status, message, qrImage, accountName);
+            return new LoginStatusVO(id, status, message, finished() ? null : qrImage, accountName,
+                    browserReady && !finished() && !canceled, expiresAt);
         }
 
         void set(String status, String message) {
@@ -105,80 +133,89 @@ public class DouyinLoginManager {
         }
 
         void run() {
-            boolean headless = !showWindow && props.getDouyin().isHeadless();
-            try (DouyinSession s = DouyinSession.open(props.getDouyin().getBrowserChannel(), headless, null)) {
+            try (DouyinSession s = browserFactory.open()) {
                 Page page = s.getPage();
-                popupLoginDialog(page);
-                long deadline = System.currentTimeMillis() + LOGIN_TIMEOUT_MS;
-                long qrMissingSince = System.currentTimeMillis();
-                while (System.currentTimeMillis() < deadline) {
-                    if (canceled) {
-                        set("canceled", "已关闭");
-                        return;
-                    }
-                    if (s.isLoggedIn()) {
-                        onLoggedIn(s);
-                        return;
-                    }
-                    String html = safeContent(page);
-                    if (html.contains("二维码已失效") || html.contains("二维码已过期")) {
-                        set("expired", "二维码已过期，请点击「刷新二维码」");
-                        return;
-                    }
-                    if (s.captchaShown()) {
-                        if (!showWindow) {
-                            debugShot(page, "verify");
-                            set("need_verify", "抖音弹出了拼图验证，请勾选「显示浏览器窗口」后点「刷新二维码」，在弹出的窗口里手动完成拼图");
-                            return;
+                browserReady = true;
+                long inspectedAt = 0, lastPopupAttempt = 0;
+                try {
+                    while (System.currentTimeMillis() < expiresAt) {
+                        if (canceled) { set("canceled", "已关闭"); return; }
+                        long now = System.currentTimeMillis();
+                        control.process(page, now);
+                        if (now - inspectedAt >= 800) {
+                            inspectedAt = now;
+                            if (s.captchaShown()) {
+                                qrImage = null;
+                                set("verifying", "请直接在下方登录画面中手动完成验证，可用鼠标或触屏拖动");
+                            } else {
+                                if (s.isLoggedIn()) {
+                                    if (onLoggedIn(s)) return;
+                                    continue;
+                                }
+                                String text = visibleText(page);
+                                if (text.contains("二维码已失效") || text.contains("二维码已过期")) {
+                                    set("expired", "二维码已过期，请点击「刷新二维码」");
+                                    return;
+                                }
+                                if (text.contains("扫码成功") || text.contains("请在手机上确认")) {
+                                    set("scanned", "已扫码，请在手机上确认登录");
+                                } else if (refreshQr(page) || screenshotPanel(page)) {
+                                    set("waiting", "请使用抖音 App 扫描二维码，并在手机上确认登录");
+                                } else {
+                                    set("waiting", "正在等待登录二维码；也可展开登录页面手动选择扫码登录");
+                                    if (now - lastPopupAttempt > 5000) {
+                                        lastPopupAttempt = now;
+                                        popupLoginDialog(page);
+                                    }
+                                }
+                            }
                         }
-                        set("verifying", "抖音弹出了拼图验证：请在弹出的 Edge 窗口里拖动滑块完成拼图，完成后这里会显示二维码");
-                    } else if (html.contains("扫码成功") || html.contains("请在手机上确认")) {
-                        set("scanned", "已扫码，请在手机上点击确认登录");
-                    } else if (refreshQr(page)) {
-                        qrMissingSince = System.currentTimeMillis();
-                        if (!"scanned".equals(status)) {
-                            set("waiting", "请使用抖音 App 扫码登录");
+                        try { control.capture(page, "verifying".equals(status), now); }
+                        catch (RuntimeException captureError) {
+                            if (page.isClosed()) throw captureError;
+                            log.debug("登录页面更新中，稍后重新截图");
                         }
-                    } else if ("verifying".equals(status)) {
-                        // 拼图刚完成，登录框可能还没弹出
-                        popupLoginDialog(page);
-                        qrMissingSince = System.currentTimeMillis();
-                    } else if (System.currentTimeMillis() - qrMissingSince > 15_000 && qrImage == null) {
-                        // 页面结构变化找不到二维码图片时，截取整个登录面板
-                        if (!screenshotPanel(page) && !debugSaved) {
-                            debugSaved = true;
-                            debugShot(page, "noqr");
-                        }
+                        page.waitForTimeout(30);
                     }
-                    page.waitForTimeout(1000);
+                    set("expired", "登录等待超时，请点击「刷新二维码」重新登录");
+                } finally {
+                    try { control.release(page); } catch (RuntimeException ignored) { }
                 }
-                if (qrImage == null) {
-                    debugShot(page, "noqr");
-                }
-                set("expired", "等待超时，请点击「刷新二维码」");
             } catch (Exception e) {
-                log.warn("扫码登录失败", e);
-                set("failed", "登录失败：" + e.getMessage());
+                if (canceled) set("canceled", "已关闭");
+                else {
+                    log.warn("扫码登录失败", e);
+                    set("failed", "登录失败：" + e.getMessage());
+                }
+            } finally {
+                browserReady = false;
+                qrImage = null;
+                control.close();
+                synchronized (DouyinLoginManager.this) { ended = true; runningJobs--; }
             }
         }
 
         private void popupLoginDialog(Page page) {
             try {
-                page.waitForSelector(PANEL_SELECTOR, new Page.WaitForSelectorOptions().setTimeout(10_000));
-            } catch (RuntimeException e) {
+                if (page.locator(PANEL_SELECTOR).count() > 0 && page.locator(PANEL_SELECTOR).isVisible()) return;
                 Locator btn = page.locator("xpath=//p[text() = '登录'] | //button[contains(., '登录')]").first();
-                if (btn.count() > 0) {
-                    btn.click();
-                    page.waitForTimeout(1500);
+                if (btn.count() > 0 && btn.isVisible()) {
+                    btn.click(new Locator.ClickOptions().setTimeout(1000));
                 }
-            }
+            } catch (RuntimeException ignored) { /* 页面在切换，保留网页手动操作入口。 */ }
         }
 
         private boolean refreshQr(Page page) {
+            try { return readQr(page); }
+            catch (RuntimeException changingPage) { return false; }
+        }
+
+        private boolean readQr(Page page) {
             Locator img = page.locator(QR_SELECTOR).first();
             if (img.count() == 0) {
                 return false;
             }
+            if (!img.isVisible()) return false;
             String src = img.getAttribute("src");
             if (src == null || src.isBlank()) {
                 return false;
@@ -192,31 +229,30 @@ public class DouyinLoginManager {
         }
 
         private boolean screenshotPanel(Page page) {
+            try { return readPanel(page); }
+            catch (RuntimeException changingPage) { return false; }
+        }
+
+        private boolean readPanel(Page page) {
             Locator panel = page.locator(PANEL_SELECTOR).first();
             if (panel.count() > 0 && panel.isVisible()) {
                 qrImage = "data:image/png;base64," + Base64.getEncoder().encodeToString(panel.screenshot());
-                set("waiting", "请使用抖音 App 扫描下图中的二维码");
                 return true;
             }
             return false;
         }
 
-        /** 异常状态时保存页面截图到 data/tmp，便于排查 */
-        private void debugShot(Page page, String tag) {
-            try {
-                Path p = props.dataPath().resolve("tmp").resolve("login-" + tag + "-" + id.substring(0, 6) + ".png");
-                java.nio.file.Files.createDirectories(p.getParent());
-                page.screenshot(new Page.ScreenshotOptions().setPath(p).setFullPage(false));
-                log.info("扫码登录 {}，页面截图：{}", tag, p);
-            } catch (RuntimeException | java.io.IOException e) {
-                log.debug("保存截图失败：{}", e.getMessage());
-            }
-        }
-
-        private void onLoggedIn(DouyinSession s) {
+        private boolean onLoggedIn(DouyinSession s) {
             set("scanned", "登录成功，正在保存账号…");
             s.getPage().waitForTimeout(3000);
+            if (canceled) return false;
+            if (s.captchaShown()) {
+                qrImage = null;
+                set("verifying", "请在登录画面中手动完成验证");
+                return false;
+            }
             JsonNode me = s.selfProfile();
+            if (canceled) return false;
             String uid = me.path("uid").asText("");
             if (!uid.isBlank()) com.zhishiku.common.util.TextLimits.identifier(uid, 64, "抖音账号标识");
             String name = me.path("nickname").asText("");
@@ -249,11 +285,12 @@ public class DouyinLoginManager {
             }
             accountName = name;
             set("success", existed != null ? "账号「" + name + "」已重新登录" : "账号「" + name + "」添加成功");
+            return true;
         }
 
-        private String safeContent(Page page) {
+        private String visibleText(Page page) {
             try {
-                return page.content();
+                return String.valueOf(page.evaluate("() => document.body?.innerText || ''"));
             } catch (RuntimeException e) {
                 return "";
             }

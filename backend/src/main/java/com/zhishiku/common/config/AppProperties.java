@@ -31,8 +31,11 @@ public class AppProperties {
 
     @Data
     public static class Douyin {
-        private String browserChannel = "msedge";
+        /** auto：Windows 使用 Edge，Linux 使用 Playwright Chromium。 */
+        private String browserChannel = "auto";
         private boolean headless = true;
+        private int maxLoginSessions = 3;
+        private int loginTimeoutSeconds = 300;
     }
 
     @Data

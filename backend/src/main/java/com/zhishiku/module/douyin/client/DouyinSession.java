@@ -73,8 +73,9 @@ public class DouyinSession implements AutoCloseable {
             BrowserType.LaunchOptions lo = new BrowserType.LaunchOptions()
                     .setHeadless(headless)
                     .setArgs(List.of("--disable-blink-features=AutomationControlled"));
-            if (channel != null && !channel.isBlank()) {
-                lo.setChannel(channel);
+            String resolvedChannel = resolveChannel(channel);
+            if (!resolvedChannel.isBlank()) {
+                lo.setChannel(resolvedChannel);
             }
             Browser browser = pw.chromium().launch(lo);
             Browser.NewContextOptions co = new Browser.NewContextOptions()
@@ -94,6 +95,14 @@ public class DouyinSession implements AutoCloseable {
             pw.close();
             throw new DouyinException("打开浏览器失败：" + e.getMessage());
         }
+    }
+
+    static String resolveChannel(String channel) {
+        if (channel == null || channel.isBlank()) return "";
+        if ("auto".equalsIgnoreCase(channel)) {
+            return System.getProperty("os.name", "").startsWith("Windows") ? "msedge" : "";
+        }
+        return channel;
     }
 
     public boolean isLoggedIn() {

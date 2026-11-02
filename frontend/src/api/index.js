@@ -92,9 +92,11 @@ export const accountApi = {
   setEnabled: (ids, enabled) => request.put('/accounts/enabled', { ids }, { params: { enabled } }),
   remove: (ids) => del('/accounts', ids),
   check: (id) => request.post(`/accounts/${id}/check`, null, { timeout: 120000 }),
-  startLogin: (showWindow) => request.post('/accounts/login', null, { params: { showWindow } }),
-  loginStatus: (sid) => request.get(`/accounts/login/${sid}`, { silent: true }),
-  cancelLogin: (sid) => request.delete(`/accounts/login/${sid}`, { silent: true })
+  startLogin: () => request.post('/accounts/login', null, { silent: true }),
+  loginStatus: (sid) => request.get(`/accounts/login/${sid}`, { silent: true, timeout: 5000 }),
+  loginFrame: (sid) => request.get(`/accounts/login/${sid}/frame`, { silent: true, timeout: 5000 }),
+  loginInput: (sid, input) => request.post(`/accounts/login/${sid}/input`, input, { silent: true, timeout: 5000 }),
+  cancelLogin: (sid) => request.delete(`/accounts/login/${sid}`, { silent: true, timeout: 5000 })
 }
 
 export const taskApi = {
